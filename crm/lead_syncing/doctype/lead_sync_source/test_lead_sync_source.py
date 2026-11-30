@@ -251,6 +251,7 @@ class TestUpdateLastSyncedAt(FrappeTestCase):
 		with (
 			patch.object(FacebookSyncSource, "fetch_leads", return_value=[]),
 			patch.object(FacebookSyncSource, "get_form_questions_mapping", return_value=_QUESTION_MAP),
+			patch.object(frappe.db, "commit"),
 		):
 			source.sync()
 
@@ -296,7 +297,7 @@ class TestSyncPerLeadTransaction(FrappeTestCase):
 		leads = [_fb_lead(f"fb-txn-{i}", f"Txn {i}", f"+91981234700{i}") for i in range(3)]
 		mock_insert, mock_log = self._sync(leads, None)
 		self.assertEqual(mock_insert.call_count, 3)
-		self.assertEqual(self.mock_commit.call_count, 3)
+		self.assertEqual(self.mock_commit.call_count, 3 + 1)
 		mock_log.assert_not_called()
 
 	def test_series_conflict_retried_once_then_succeeds(self):
@@ -305,7 +306,7 @@ class TestSyncPerLeadTransaction(FrappeTestCase):
 		self.assertEqual(mock_insert.call_count, 2)
 		frappe.db.rollback.assert_called()
 		mock_log.assert_not_called()
-		self.mock_commit.assert_called_once()
+		self.assertEqual(self.mock_commit.call_count, 1 + 1)
 
 	def test_persistent_series_conflict_logged_and_later_leads_still_sync(self):
 		bad = _fb_lead("fb-txn-bad", "Txn Bad", "+919812347020")
@@ -316,7 +317,7 @@ class TestSyncPerLeadTransaction(FrappeTestCase):
 		mock_log.assert_called_once()
 		self.assertEqual(mock_log.call_args.args[0], bad)
 		self.assertIn("traceback", mock_log.call_args.kwargs)
-		self.assertEqual(self.mock_commit.call_count, 2)
+		self.assertEqual(self.mock_commit.call_count, 2 + 1)
 
 	def test_failure_rolls_back_before_logging(self):
 		lead = _fb_lead("fb-txn-fail", "Txn Fail", "+919812347030")
@@ -331,7 +332,17 @@ class TestSyncPerLeadTransaction(FrappeTestCase):
 		):
 			self.source.sync()
 		self.assertEqual(events, ["rollback", "log"])
-		self.mock_commit.assert_called_once()
+		self.assertEqual(self.mock_commit.call_count, 1 + 1)
+
+	def test_watermark_committed_after_last_lead(self):
+		# Another source synced later in the same job may roll back; the watermark
+		# must already be committed by then.
+		events = []
+		self.mock_commit.side_effect = lambda *a, **k: events.append("commit")
+		FacebookSyncSource.update_last_synced_at.side_effect = lambda *a, **k: events.append("watermark")
+		lead = _fb_lead("fb-txn-mark", "Txn Mark", "+919812347050")
+		self._sync([lead], None)
+		self.assertEqual(events, ["commit", "watermark", "commit"])
 
 	def test_duplicate_logged_as_duplicate_without_retry(self):
 		lead = _fb_lead("fb-txn-dup", "Txn Dup", "+919812347040")

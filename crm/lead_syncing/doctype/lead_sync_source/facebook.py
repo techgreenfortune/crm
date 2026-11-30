@@ -131,6 +131,9 @@ class FacebookSyncSource:
 		for lead in leads:
 			self._sync_lead_in_own_transaction(lead)
 		self.update_last_synced_at()
+		# The scheduled job syncs every source in one process; left open, this watermark
+		# would be undone by the next source's per-lead rollback, re-fetching these leads.
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 
 	def _sync_lead_in_own_transaction(self, lead) -> None:
 		# One short transaction per lead. A run-long transaction keeps a stale
@@ -154,7 +157,7 @@ class FacebookSyncSource:
 				traceback = frappe.get_traceback(with_context=True)
 				frappe.db.rollback()
 				self.create_failure_log(lead, traceback=traceback)
-			frappe.db.commit()
+			frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 			return
 
 	def sync_single_lead(self, lead, raise_exception=False):
