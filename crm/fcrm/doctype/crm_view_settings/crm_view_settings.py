@@ -216,6 +216,18 @@ def set_as_default(name: str | int | None = None, type: str | None = None, docty
 	)
 
 
+def get_standard_view_names(doctype: str, view_type: str, user: str) -> list:
+	"""Newest first. Two first-time saves racing can each insert a row (the existence check
+	can't see the other's uncommitted insert); saves and get_views both use the newest one,
+	and the next save deletes the rest."""
+	return frappe.get_all(
+		"CRM View Settings",
+		filters={"dt": doctype, "type": view_type, "is_standard": 1, "user": user},
+		pluck="name",
+		order_by="modified desc, creation desc",
+	)
+
+
 @frappe.whitelist()
 def create_or_update_standard_view(view: dict):
 	view = frappe._dict(view)
@@ -236,12 +248,9 @@ def create_or_update_standard_view(view: dict):
 	elif not columns:
 		columns = sync_default_columns(view)
 
-	doc = frappe.db.exists(
-		"CRM View Settings",
-		{"dt": view.doctype, "type": view.type or "list", "is_standard": True, "user": frappe.session.user},
-	)
-	if doc:
-		doc = frappe.get_doc("CRM View Settings", doc)
+	existing = get_standard_view_names(view.doctype, view.type or "list", frappe.session.user)
+	if existing:
+		doc = frappe.get_doc("CRM View Settings", existing[0])
 		doc.label = view.label
 		doc.type = view.type or "list"
 		doc.route_name = view.route_name or get_route_name(view.doctype)
@@ -257,6 +266,8 @@ def create_or_update_standard_view(view: dict):
 		doc.rows = json.dumps(rows)
 		doc.is_default = view.is_default or False
 		doc.save()
+		for stale in existing[1:]:
+			frappe.delete_doc("CRM View Settings", stale, ignore_permissions=True)
 	else:
 		doc = frappe.new_doc("CRM View Settings")
 
