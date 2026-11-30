@@ -406,9 +406,19 @@ import {
   FeatherIcon,
   usePageMeta,
 } from 'frappe-ui'
-import { computed, ref, onMounted, watch, h, markRaw } from 'vue'
+import {
+  computed,
+  ref,
+  onMounted,
+  onBeforeUnmount,
+  watch,
+  h,
+  markRaw,
+} from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useDebounceFn } from '@vueuse/core'
+import { getSharedLatestOnlySaver } from '@/utils/latestOnlySaver'
+import { createSelfReloadGuard } from '@/utils/selfReloadGuard'
 import { isMobileView } from '@/composables/settings'
 import Draggable from 'vuedraggable'
 import _ from 'lodash'
@@ -1131,35 +1141,52 @@ function loadMoreKanban(columnName) {
   list.value.reload()
 }
 
+const standardViewSaver = getSharedLatestOnlySaver(
+  `standard-view:${props.doctype}`,
+  (payload) =>
+    call(
+      'crm.fcrm.doctype.crm_view_settings.crm_view_settings.create_or_update_standard_view',
+      { view: payload },
+    ),
+)
+const unbindStandardViewSaver = standardViewSaver.bind({
+  onSettled: afterStandardViewSaved,
+  onError: (error) =>
+    toast.error(
+      error?.messages?.[0] ||
+        __('Could not save your filters. Please apply them again.'),
+    ),
+})
+onBeforeUnmount(unbindStandardViewSaver)
+
 function createOrUpdateStandardView() {
   if (route.query.view) return
   view.value.doctype = props.doctype
-  call(
-    'crm.fcrm.doctype.crm_view_settings.crm_view_settings.create_or_update_standard_view',
-    {
-      view: view.value,
-    },
-  ).then(() => {
-    reloadView()
-    view.value = {
-      label: view.value.label,
-      type: view.value.type || 'list',
-      icon: view.value.icon,
-      name: view.value.name,
-      filters: defaultParams.value.filters,
-      order_by: defaultParams.value.order_by,
-      group_by_field: defaultParams.value.view?.group_by_field,
-      column_field: defaultParams.value.column_field,
-      title_field: defaultParams.value.title_field,
-      kanban_columns: defaultParams.value.kanban_columns,
-      kanban_fields: defaultParams.value.kanban_fields,
-      columns: defaultParams.value.columns,
-      rows: defaultParams.value.rows,
-      route_name: route.name,
-      load_default_columns: view.value.load_default_columns,
-    }
-    viewUpdated.value = false
-  })
+  standardViewSaver.save(JSON.parse(JSON.stringify(view.value)))
+}
+
+const selfReloadGuard = createSelfReloadGuard(() => reloadView())
+
+function afterStandardViewSaved() {
+  selfReloadGuard.reloadAfterSave()
+  view.value = {
+    label: view.value.label,
+    type: view.value.type || 'list',
+    icon: view.value.icon,
+    name: view.value.name,
+    filters: defaultParams.value.filters,
+    order_by: defaultParams.value.order_by,
+    group_by_field: defaultParams.value.view?.group_by_field,
+    column_field: defaultParams.value.column_field,
+    title_field: defaultParams.value.title_field,
+    kanban_columns: defaultParams.value.kanban_columns,
+    kanban_fields: defaultParams.value.kanban_fields,
+    columns: defaultParams.value.columns,
+    rows: defaultParams.value.rows,
+    route_name: route.name,
+    load_default_columns: view.value.load_default_columns,
+  }
+  viewUpdated.value = false
 }
 
 function updatePageLength(value, loadMore = false) {
@@ -1454,6 +1481,7 @@ defineExpose({
 watch(
   () => getView(route.query.view, route.params.viewType, props.doctype),
   (value, old_value) => {
+    if (selfReloadGuard.consumeSelfReload()) return
     if (_.isEqual(value, old_value)) return
     reload()
   },
