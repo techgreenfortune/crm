@@ -1988,6 +1988,7 @@ def download_lead_export(
 	from_date: str | None = None,
 	to_date: str | None = None,
 	owners: list[str] | str | None = None,
+	status: list[str] | str | None = None,
 ):
 	"""Excel export of leads with linked deal/quote/activity summary.
 
@@ -2006,6 +2007,11 @@ def download_lead_export(
 
 	conditions = ["l.status IS NOT NULL"]
 	params: dict = {}
+
+	statuses = _coerce_users_arg(status)
+	if statuses:
+		conditions.append("l.status IN %(statuses)s")
+		params["statuses"] = tuple(statuses)
 
 	if from_date and to_date:
 		conditions.append("l.creation >= %(from_date)s")
@@ -2167,7 +2173,8 @@ def download_lead_export(
 		scope = frappe.session.user
 	else:
 		scope = "team"
-	frappe.response["filename"] = f"lead_export_{scope}_{frappe.utils.today()}.xlsx"
+	stage = f"{'-'.join(statuses)}_" if statuses else ""
+	frappe.response["filename"] = f"lead_export_{stage}{scope}_{frappe.utils.today()}.xlsx"
 	frappe.response["filecontent"] = xlsx_file.getvalue()
 	frappe.response["type"] = "binary"
 
