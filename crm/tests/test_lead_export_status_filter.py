@@ -40,7 +40,9 @@ class TestLeadExportStatusFilter(FrappeTestCase):
 	def _export(self, **kwargs):
 		frappe.response.pop("filecontent", None)
 		download_lead_export(**kwargs)
-		rows = list(load_workbook(io.BytesIO(frappe.response["filecontent"])).active.iter_rows(values_only=True))
+		rows = list(
+			load_workbook(io.BytesIO(frappe.response["filecontent"])).active.iter_rows(values_only=True)
+		)
 		header = rows[0]
 		return {r[header.index("Lead ID")]: r[header.index("Stage")] for r in rows[1:]}
 
