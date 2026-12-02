@@ -229,7 +229,7 @@ function downloadLeads(status?: string) {
 
 const leadExportOptions = computed(() => [
   { label: __('All stages'), onClick: () => downloadLeads() },
-  ...leadStatuses.data.map((s) => ({
+  ...(leadStatuses.data || []).map((s) => ({
     label: s.stage_label || s.name,
     onClick: () => downloadLeads(s.name),
   })),
