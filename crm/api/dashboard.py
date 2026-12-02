@@ -1988,6 +1988,7 @@ def download_lead_export(
 	from_date: str | None = None,
 	to_date: str | None = None,
 	owners: list[str] | str | None = None,
+	status: list[str] | str | None = None,
 ):
 	"""Excel export of leads with linked deal/quote/activity summary.
 
@@ -2007,9 +2008,34 @@ def download_lead_export(
 	conditions = ["l.status IS NOT NULL"]
 	params: dict = {}
 
+	statuses = _coerce_users_arg(status)
+	if statuses:
+		conditions.append("l.status IN %(statuses)s")
+		params["statuses"] = tuple(statuses)
+
+	# One stage picked: the range means "entered that stage" (e.g. C4 = won on).
+	# Stamp field first, then the latest entry in the status change log, then
+	# modified for legacy rows with neither — same fallback as the C6 report.
+	date_column = "l.creation"
+	stage_select = ""
+	stage_join = ""
+	if len(statuses) == 1:
+		stamp_field = f"custom_{statuses[0].lower()}_entered_on"
+		stamp = f"l.{stamp_field}, " if frappe.get_meta("CRM Lead").has_field(stamp_field) else ""
+		date_column = f"COALESCE({stamp}stage_log.entered_on, l.modified)"
+		stage_select = f"{date_column} AS stage_entered_on,"
+		stage_join = """
+		LEFT JOIN (
+			SELECT parent, MAX(from_date) AS entered_on
+			FROM `tabCRM Status Change Log`
+			WHERE parenttype = 'CRM Lead' AND `from` = %(stage)s
+			GROUP BY parent
+		) stage_log ON stage_log.parent = l.name"""
+		params["stage"] = statuses[0]
+
 	if from_date and to_date:
-		conditions.append("l.creation >= %(from_date)s")
-		conditions.append("l.creation < %(to_date_exclusive)s")
+		conditions.append(f"{date_column} >= %(from_date)s")
+		conditions.append(f"{date_column} < %(to_date_exclusive)s")
 		params["from_date"] = from_date
 		params["to_date_exclusive"] = frappe.utils.add_days(to_date, 1)
 
@@ -2070,6 +2096,7 @@ def download_lead_export(
 			l.custom_c4_entered_on,
 			l.custom_c6_entered_on,
 			l.custom_quotation_sent_on,
+			{stage_select}
 			l.creation                          AS created_on,
 			l.modified                          AS last_modified,
 			d.name                              AS deal_id,
@@ -2132,8 +2159,9 @@ def download_lead_export(
 			WHERE reference_doctype = 'CRM Lead'
 			GROUP BY reference_docname
 		) call_stats ON call_stats.lead_name = l.name
+		{stage_join}
 		WHERE {where_clause}
-		ORDER BY l.creation DESC
+		ORDER BY {date_column} DESC
 		LIMIT 50000
 		""",
 		params,
@@ -2167,7 +2195,8 @@ def download_lead_export(
 		scope = frappe.session.user
 	else:
 		scope = "team"
-	frappe.response["filename"] = f"lead_export_{scope}_{frappe.utils.today()}.xlsx"
+	stage = f"{'-'.join(statuses)}_" if statuses else ""
+	frappe.response["filename"] = f"lead_export_{stage}{scope}_{frappe.utils.today()}.xlsx"
 	frappe.response["filecontent"] = xlsx_file.getvalue()
 	frappe.response["type"] = "binary"
 
