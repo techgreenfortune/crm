@@ -11,11 +11,14 @@
           :iconLeft="LucideRefreshCcw"
           @click="dashboardItems.reload"
         />
-        <Button
+        <Dropdown
           v-if="!editing"
-          :label="__('Download Leads')"
-          :iconLeft="LucideDownload"
-          @click="downloadLeads"
+          :options="leadExportOptions"
+          :button="{
+            label: __('Download Leads'),
+            iconLeft: LucideDownload,
+            iconRight: 'chevron-down',
+          }"
         />
         <Button
           v-if="!editing"
@@ -149,6 +152,7 @@ import UserMultiSelect from '@/components/UserMultiSelect.vue'
 import ViewBreadcrumbs from '@/components/ViewBreadcrumbs.vue'
 import LayoutHeader from '@/components/LayoutHeader.vue'
 import { usersStore } from '@/stores/users'
+import { statusesStore } from '@/stores/statuses'
 import { copy } from '@/utils'
 import { getLastXDays, formatter, formatRange } from '@/utils/dashboard'
 import {
@@ -160,6 +164,7 @@ import {
 import { ref, reactive, computed, provide } from 'vue'
 
 const { isAdmin, canExportC6 } = usersStore()
+const { leadStatuses } = statusesStore()
 
 const editing = ref(false)
 
@@ -214,11 +219,21 @@ function buildExportParams() {
   return params.toString()
 }
 
-function downloadLeads() {
+function downloadLeads(status?: string) {
   // Browser triggers the download; session cookie authenticates.
   // Backend gates by role (sales_user_only) and applies manager-vs-IC scoping.
-  window.location.href = `/api/method/crm.api.dashboard.download_lead_export?${buildExportParams()}`
+  const params = new URLSearchParams(buildExportParams())
+  if (status) params.set('status', status)
+  window.location.href = `/api/method/crm.api.dashboard.download_lead_export?${params}`
 }
+
+const leadExportOptions = computed(() => [
+  { label: __('All stages'), onClick: () => downloadLeads() },
+  ...leadStatuses.data.map((s) => ({
+    label: s.stage_label || s.name,
+    onClick: () => downloadLeads(s.name),
+  })),
+])
 
 function downloadCalls() {
   window.location.href = `/api/method/crm.api.dashboard.download_calls_export?${buildExportParams()}`
