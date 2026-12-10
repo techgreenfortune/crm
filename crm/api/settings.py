@@ -8,7 +8,8 @@ LOGIN_REDIRECT_PATHS = {"", "/", "/login", "/crm", "/app"}
 
 def redirect_login_to_opsgate():
 	"""Redirect guests hitting login-bound paths to OpsGate when toggle is enabled."""
-	from werkzeug.routing import RequestRedirect
+	from werkzeug.exceptions import abort
+	from werkzeug.utils import redirect
 
 	try:
 		request = getattr(frappe.local, "request", None)
@@ -29,7 +30,11 @@ def redirect_login_to_opsgate():
 		frappe.log_error("OpsGate login redirect check failed")
 		return
 
-	raise RequestRedirect(opsgate_url)
+	# Must stay temporary and uncacheable: browsers cache a 301/308 per URL, so a guest-time
+	# redirect would keep bouncing /crm to OpsGate after the user logs in.
+	response = redirect(opsgate_url, code=302)
+	response.headers["Cache-Control"] = "no-store"
+	abort(response)
 
 
 @frappe.whitelist()
