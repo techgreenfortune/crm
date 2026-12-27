@@ -13,6 +13,15 @@ describe('isAutomatedComment', () => {
     expect(isAutomatedComment('<p>[AUTOMATION] Brevo enrollment')).toBe(true)
   })
 
+  it('flags email audit logs, including quote emails', () => {
+    expect(
+      isAutomatedComment('<b>[Email Sent]</b> Task reminder emailed to <b>a@x.com</b>'),
+    ).toBe(true)
+    expect(
+      isAutomatedComment('<b>[Email Sent]</b> Quotation accepted — emailed'),
+    ).toBe(true)
+  })
+
   it('treats quote automation comments and normal text as user', () => {
     expect(isAutomatedComment('[AUTOMATION] Quote Accepted.')).toBe(false)
     expect(isAutomatedComment('<p>Customer wants a revisit</p>')).toBe(false)
