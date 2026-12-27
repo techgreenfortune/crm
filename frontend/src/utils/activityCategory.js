@@ -10,6 +10,8 @@ const AUTOMATED_CREATORS = ['Administrator', 'Guest']
 const AUTOMATION_PREFIX = '[AUTOMATION]'
 // Quote comments carry the automation prefix but record a person's action.
 const USER_TRIGGERED_AUTOMATION_PREFIX = '[AUTOMATION] Quote'
+// Audit logs written by the Brevo email workers (task reminders, quote emails).
+const EMAIL_LOG_PREFIX = '[Email Sent]'
 const CALL_TYPES = ['incoming_call', 'outgoing_call']
 
 export const ACTIVITY_FILTERS = ['All', 'User', 'System']
@@ -20,6 +22,7 @@ export function isSystemUser(user) {
 
 export function isAutomatedComment(content) {
   const text = (content || '').replace(/^\s*(?:<[^>]+>\s*)*/, '')
+  if (text.startsWith(EMAIL_LOG_PREFIX)) return true
   return (
     text.startsWith(AUTOMATION_PREFIX) &&
     !text.startsWith(USER_TRIGGERED_AUTOMATION_PREFIX)

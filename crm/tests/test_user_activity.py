@@ -86,6 +86,10 @@ class TestLastUserActivity(FrappeTestCase):
 		self._comment(lead, "<p>[AUTOMATION] Lead moved to Cold-Unresponsive (C-stage preserved at C2).")
 		self.assertIsNone(self._stamp(lead))
 
+		self._comment(lead, "<b>[Email Sent]</b> Task reminder emailed to <b>se@x.com</b>.")
+		self.assertIsNone(self._stamp(lead))
+		self.assertEqual(backfill(lead), 0)
+
 		self._comment(lead, "[AUTOMATION] Quote Request manually initiated by someone.")
 		self.assertIsNotNone(self._stamp(lead))
 
