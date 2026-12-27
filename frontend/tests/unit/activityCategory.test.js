@@ -15,7 +15,9 @@ describe('isAutomatedComment', () => {
 
   it('flags email audit logs, including quote emails', () => {
     expect(
-      isAutomatedComment('<b>[Email Sent]</b> Task reminder emailed to <b>a@x.com</b>'),
+      isAutomatedComment(
+        '<b>[Email Sent]</b> Task reminder emailed to <b>a@x.com</b>',
+      ),
     ).toBe(true)
     expect(
       isAutomatedComment('<b>[Email Sent]</b> Quotation accepted — emailed'),
