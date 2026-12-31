@@ -31,6 +31,19 @@ STANDARD_QUESTION_FIELD_MAP = {
 	"company_name": "organization",
 }
 
+LEAD_BASE_FIELDS = "id,created_time,field_data"
+
+# Graph Lead object attribution fields → CRM Lead custom fields. Organic leads
+# (posted without an ad) come back without these keys.
+AD_ATTRIBUTION_FIELD_MAP = {
+	"campaign_id": "custom_meta_campaign_id",
+	"campaign_name": "custom_meta_campaign_name",
+	"adset_id": "custom_meta_adset_id",
+	"adset_name": "custom_meta_adset_name",
+	"ad_id": "custom_meta_ad_id",
+	"ad_name": "custom_meta_ad_name",
+}
+
 
 def _auto_map_questions(questions: list[dict]) -> list[dict]:
 	"""Auto-fill mapped_to_crm_field for recognized standard keys.
@@ -184,6 +197,9 @@ class FacebookSyncSource:
 		crm_lead_data["custom_sub_source"] = self.sub_source or DEFAULT_SUB_SOURCE
 		crm_lead_data["facebook_lead_id"] = lead["id"]
 		crm_lead_data["facebook_form_id"] = self.form_id
+		for meta_key, crm_field in AD_ATTRIBUTION_FIELD_MAP.items():
+			if lead.get(meta_key):
+				crm_lead_data[crm_field] = lead[meta_key]
 
 		self.validate_duplicate_lead(crm_lead_data, question_to_field_map)
 		doc = frappe.get_doc(
@@ -224,7 +240,7 @@ class FacebookSyncSource:
 		url = self.get_api_url(f"/{self.form_id}/leads")
 		params = {
 			"access_token": self.access_token,
-			"fields": "id,created_time,field_data",
+			"fields": ",".join([LEAD_BASE_FIELDS, *AD_ATTRIBUTION_FIELD_MAP]),
 			"limit": 100000,  # TODO: pagination
 		}
 
@@ -234,10 +250,19 @@ class FacebookSyncSource:
 			filtering.append({"field": "time_created", "operator": "GREATER_THAN", "value": timestamp})
 			params["filtering"] = frappe.as_json(filtering)
 
-		return make_get_request(
-			url,
-			params=params,
-		).get("data", [])
+		try:
+			return make_get_request(url, params=params).get("data", [])
+		except Exception:
+			# Ad/campaign names need ads_read on the ad account; a token without it
+			# makes Graph reject the whole request. Still sync the leads themselves.
+			frappe.log_error(
+				title="Facebook lead ad attribution unavailable",
+				message=f"Form {self.form_id}: retrying without ad fields.\n{frappe.get_traceback(with_context=True)}",
+			)
+			# sync() rolls back per lead; persist the log before that can discard it.
+			frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+			params["fields"] = LEAD_BASE_FIELDS
+			return make_get_request(url, params=params).get("data", [])
 
 	def get_form_questions_mapping(self):
 		if self.form_questions_mapping:

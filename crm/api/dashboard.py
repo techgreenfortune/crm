@@ -8,7 +8,12 @@ from pypika.functions import Function
 
 from crm.fcrm.doctype.crm_dashboard.crm_dashboard import create_default_manager_dashboard
 from crm.overrides.crm_lead_permissions import downstream_users
-from crm.permissions.role_config import C6_EXPORT_ROLES, TIER1_FULL_RW
+from crm.permissions.role_config import (
+	C6_EXPORT_ROLES,
+	QUALIFICATION_SALES_ROLES,
+	QUALIFIER_ROLES,
+	TIER1_FULL_RW,
+)
 from crm.utils import sales_user_only
 
 
@@ -1988,6 +1993,7 @@ def download_lead_export(
 	from_date: str | None = None,
 	to_date: str | None = None,
 	owners: list[str] | str | None = None,
+	status: list[str] | str | None = None,
 ):
 	"""Excel export of leads with linked deal/quote/activity summary.
 
@@ -2007,9 +2013,34 @@ def download_lead_export(
 	conditions = ["l.status IS NOT NULL"]
 	params: dict = {}
 
+	statuses = _coerce_users_arg(status)
+	if statuses:
+		conditions.append("l.status IN %(statuses)s")
+		params["statuses"] = tuple(statuses)
+
+	# One stage picked: the range means "entered that stage" (e.g. C4 = won on).
+	# Stamp field first, then the latest entry in the status change log, then
+	# modified for legacy rows with neither — same fallback as the C6 report.
+	date_column = "l.creation"
+	stage_select = ""
+	stage_join = ""
+	if len(statuses) == 1:
+		stamp_field = f"custom_{statuses[0].lower()}_entered_on"
+		stamp = f"l.{stamp_field}, " if frappe.get_meta("CRM Lead").has_field(stamp_field) else ""
+		date_column = f"COALESCE({stamp}stage_log.entered_on, l.modified)"
+		stage_select = f"{date_column} AS stage_entered_on,"
+		stage_join = """
+		LEFT JOIN (
+			SELECT parent, MAX(from_date) AS entered_on
+			FROM `tabCRM Status Change Log`
+			WHERE parenttype = 'CRM Lead' AND `from` = %(stage)s
+			GROUP BY parent
+		) stage_log ON stage_log.parent = l.name"""
+		params["stage"] = statuses[0]
+
 	if from_date and to_date:
-		conditions.append("l.creation >= %(from_date)s")
-		conditions.append("l.creation < %(to_date_exclusive)s")
+		conditions.append(f"{date_column} >= %(from_date)s")
+		conditions.append(f"{date_column} < %(to_date_exclusive)s")
 		params["from_date"] = from_date
 		params["to_date_exclusive"] = frappe.utils.add_days(to_date, 1)
 
@@ -2070,6 +2101,7 @@ def download_lead_export(
 			l.custom_c4_entered_on,
 			l.custom_c6_entered_on,
 			l.custom_quotation_sent_on,
+			{stage_select}
 			l.creation                          AS created_on,
 			l.modified                          AS last_modified,
 			d.name                              AS deal_id,
@@ -2132,8 +2164,9 @@ def download_lead_export(
 			WHERE reference_doctype = 'CRM Lead'
 			GROUP BY reference_docname
 		) call_stats ON call_stats.lead_name = l.name
+		{stage_join}
 		WHERE {where_clause}
-		ORDER BY l.creation DESC
+		ORDER BY {date_column} DESC
 		LIMIT 50000
 		""",
 		params,
@@ -2141,6 +2174,13 @@ def download_lead_export(
 	)
 
 	if rows:
+		qualifications = _lead_qualifications()
+		for row in rows:
+			q = qualifications.get(row["lead_id"])
+			row["qualification"] = "Y" if q else "N"
+			row["caller"] = q["caller"] if q else None
+			row["sales_person"] = q["sales_person"] if q else None
+			row["qualification_timestamp"] = q["at"] if q else None
 		keys = list(rows[0].keys())
 		headers = [_humanize_header(k) for k in keys]
 		data = [headers] + [[row.get(k) for k in keys] for row in rows]
@@ -2154,6 +2194,10 @@ def download_lead_export(
 			"customer_type",
 			"lead_owner",
 			"created_on",
+			"qualification",
+			"caller",
+			"sales_person",
+			"qualification_timestamp",
 		]
 		data = [[_humanize_header(k) for k in keys]]
 
@@ -2167,9 +2211,84 @@ def download_lead_export(
 		scope = frappe.session.user
 	else:
 		scope = "team"
-	frappe.response["filename"] = f"lead_export_{scope}_{frappe.utils.today()}.xlsx"
+	stage = f"{'-'.join(statuses)}_" if statuses else ""
+	frappe.response["filename"] = f"lead_export_{stage}{scope}_{frappe.utils.today()}.xlsx"
 	frappe.response["filecontent"] = xlsx_file.getvalue()
 	frappe.response["type"] = "binary"
+
+
+def _lead_qualifications() -> dict[str, dict]:
+	"""First caller → sales-person handoff per lead, rebuilt from the ``lead_owner`` Version log.
+
+	A lead a caller creates with the owner already set has no Version diff for it, so the
+	initial owner (old value of the first logged change, else the current owner) counts as
+	handed off by the creator at creation.
+	"""
+	role_rows = frappe.get_all(
+		"Has Role",
+		filters={"parenttype": "User", "role": ["in", list(QUALIFIER_ROLES | QUALIFICATION_SALES_ROLES)]},
+		fields=["parent", "role"],
+	)
+	callers = {r.parent for r in role_rows if r.role in QUALIFIER_ROLES}
+	sales = {r.parent for r in role_rows if r.role in QUALIFICATION_SALES_ROLES}
+	if not callers or not sales:
+		return {}
+
+	params = {"callers": tuple(callers)}
+	created_by_caller = {
+		r.name: r
+		for r in frappe.db.sql(
+			"SELECT name, owner, lead_owner, creation FROM `tabCRM Lead` WHERE owner IN %(callers)s",
+			params,
+			as_dict=True,
+		)
+	}
+	changes: dict[str, list] = {}
+	for v in frappe.db.sql(
+		"""
+		SELECT docname, owner, creation, data FROM `tabVersion`
+		WHERE ref_doctype = 'CRM Lead' AND data LIKE '%%"lead_owner"%%'
+		AND (owner IN %(callers)s OR docname IN (
+			SELECT name FROM `tabCRM Lead` WHERE owner IN %(callers)s
+		))
+		ORDER BY creation
+		""",
+		params,
+		as_dict=True,
+	):
+		for field, old, new in json.loads(v.data).get("changed", []):
+			if field == "lead_owner":
+				changes.setdefault(v.docname, []).append((v.owner, old, new, v.creation))
+
+	handoffs: dict[str, tuple] = {}
+	for lead, lead_changes in changes.items():
+		for actor, old, new, at in lead_changes:
+			if actor in callers and new in sales and new != old:
+				handoffs[lead] = (actor, new, at)
+				break
+	for lead, created in created_by_caller.items():
+		initial = changes[lead][0][1] if lead in changes else created.lead_owner
+		if initial in sales:
+			handoffs[lead] = (created.owner, initial, created.creation)
+
+	names = {u for actor, owner, _ in handoffs.values() for u in (actor, owner)}
+	full_names = (
+		dict(
+			frappe.get_all(
+				"User", filters={"name": ["in", list(names)]}, fields=["name", "full_name"], as_list=True
+			)
+		)
+		if names
+		else {}
+	)
+	return {
+		lead: {
+			"caller": full_names.get(actor) or actor,
+			"sales_person": full_names.get(owner) or owner,
+			"at": at,
+		}
+		for lead, (actor, owner, at) in handoffs.items()
+	}
 
 
 @frappe.whitelist()

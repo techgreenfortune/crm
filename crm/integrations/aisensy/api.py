@@ -16,7 +16,24 @@ def is_aisensy_enabled() -> bool:
 @frappe.whitelist()
 def get_templates() -> list:
 	settings = frappe.get_single("CRM AISensy Settings")
-	return [row.template_name for row in settings.get("templates", []) if row.is_static]
+	return [row.template_name for row in settings.get("templates", []) if row.is_static or row.send_first_name]
+
+
+def _get_template_row(template_name: str):
+	settings = frappe.get_single("CRM AISensy Settings")
+	for row in settings.get("templates", []):
+		if row.template_name == template_name:
+			return row
+	return None
+
+
+def _first_name(reference_doctype: str, reference_name: str) -> str:
+	fallback = "user"
+	if not (reference_doctype and reference_name):
+		return fallback
+	if reference_doctype not in ("CRM Lead", "CRM Deal"):
+		return fallback
+	return frappe.db.get_value(reference_doctype, reference_name, "first_name") or fallback
 
 
 @frappe.whitelist()
@@ -31,6 +48,7 @@ def get_messages(reference_doctype: str, reference_name: str) -> list:
 			"name",
 			"to",
 			"template_name",
+			"media_filename",
 			"variables",
 			"status",
 			"message_id",
@@ -57,6 +75,18 @@ def send_message(
 ) -> dict:
 	if not _is_enabled():
 		frappe.throw(frappe._("AISensy integration is not enabled."))
+
+	# Template-level attachment / first-name settings only fill in what the
+	# caller didn't pass, so templates without them send exactly as before.
+	row = _get_template_row(template_name)
+	if row:
+		if row.media_url and not media_url:
+			media_url = row.media_url.strip().replace(" ", "%20")
+			media_filename = media_filename or row.media_filename
+		if row.send_first_name and not variables:
+			variables = [_first_name(reference_doctype, reference_name)]
+			params_fallback_value = params_fallback_value or {"FirstName": "user"}
+
 	return send_template_message(
 		to=to,
 		template_name=template_name,

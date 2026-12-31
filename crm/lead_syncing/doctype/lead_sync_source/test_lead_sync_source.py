@@ -73,6 +73,32 @@ class TestFacebookSyncSourceLeadTagging(FrappeTestCase):
 		self.assertEqual(doc.source, "Paid")
 		self.assertEqual(doc.get("custom_sub_source"), "Meta Remarketing")
 
+	def test_synced_lead_stores_ad_attribution(self):
+		lead = _fb_lead("fb-lead-ad-1", "Meta Ad", "+919812346010")
+		lead.update(
+			campaign_id="c-1",
+			campaign_name="Diwali Windows",
+			adset_id="as-1",
+			adset_name="Mumbai 25-45",
+			ad_id="ad-1",
+			ad_name="Carousel v2",
+		)
+		doc = FacebookSyncSource("token", "form-fb-ad").sync_single_lead(lead)
+		self.assertEqual(doc.get("custom_meta_campaign_name"), "Diwali Windows")
+		self.assertEqual(doc.get("custom_meta_adset_name"), "Mumbai 25-45")
+		self.assertEqual(doc.get("custom_meta_ad_name"), "Carousel v2")
+		self.assertEqual(doc.get("custom_meta_campaign_id"), "c-1")
+		self.assertEqual(doc.get("custom_meta_adset_id"), "as-1")
+		self.assertEqual(doc.get("custom_meta_ad_id"), "ad-1")
+
+	def test_organic_lead_without_ad_attribution_still_syncs(self):
+		doc = FacebookSyncSource("token", "form-fb-org").sync_single_lead(
+			_fb_lead("fb-lead-org-1", "Meta Organic", "+919812346011")
+		)
+		self.assertTrue(doc.name)
+		self.assertFalse(doc.get("custom_meta_campaign_name"))
+		self.assertFalse(doc.get("custom_meta_ad_name"))
+
 	def test_duplicate_lead_logged_not_raised(self):
 		source = FacebookSyncSource("token", "form-fb-3")
 		source.sync_single_lead(_fb_lead("fb-lead-3", "Meta Three", "+919812346003"))
@@ -218,6 +244,42 @@ class TestFetchLeads(FrappeTestCase):
 
 		_, kwargs = mock_get.call_args
 		self.assertIn("filtering", kwargs["params"])
+
+	def test_fetch_leads_requests_ad_attribution_fields(self):
+		source = FacebookSyncSource("token", "form-fetch-3")
+		with (
+			patch.object(FacebookSyncSource, "last_synced_at", new_callable=PropertyMock, return_value=None),
+			patch(
+				"crm.lead_syncing.doctype.lead_sync_source.facebook.make_get_request",
+				return_value={"data": []},
+			) as mock_get,
+		):
+			source.fetch_leads()
+
+		fields = set(mock_get.call_args.kwargs["params"]["fields"].split(","))
+		self.assertTrue(
+			{"field_data", "campaign_name", "adset_name", "ad_name", "campaign_id", "adset_id", "ad_id"}
+			<= fields
+		)
+
+	def test_fetch_leads_falls_back_when_ad_fields_rejected(self):
+		source = FacebookSyncSource("token", "form-fetch-4")
+		leads = [{"id": "l1", "field_data": []}]
+		with (
+			patch.object(FacebookSyncSource, "last_synced_at", new_callable=PropertyMock, return_value=None),
+			patch(
+				"crm.lead_syncing.doctype.lead_sync_source.facebook.make_get_request",
+				side_effect=[Exception("(#200) Requires ads_read permission"), {"data": leads}],
+			) as mock_get,
+			patch("frappe.log_error") as mock_log,
+			patch("frappe.db.commit") as mock_commit,
+		):
+			result = source.fetch_leads()
+
+		self.assertEqual(result, leads)
+		self.assertEqual(mock_get.call_args.kwargs["params"]["fields"], "id,created_time,field_data")
+		mock_log.assert_called_once()
+		mock_commit.assert_called_once()
 
 
 class TestUpdateLastSyncedAt(FrappeTestCase):

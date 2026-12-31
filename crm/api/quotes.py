@@ -144,6 +144,13 @@ def request_quote(lead: str, notes: str = "", images: list | None = None) -> str
 		if existing:
 			return existing
 
+		if not (lead_doc.get("custom_google_map_link") or "").strip():
+			frappe.throw(
+				_("Add the Google Map Link on the lead before requesting a quote."),
+				frappe.MandatoryError,
+				title=_("Google Map Link Required"),
+			)
+
 		# Supersede all prior QRs for this lead (they are all Accepted at this
 		# point — the guard above would have returned early otherwise).
 		frappe.db.set_value(

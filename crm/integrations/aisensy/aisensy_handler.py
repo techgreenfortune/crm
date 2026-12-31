@@ -100,6 +100,8 @@ def send_template_message(
 			# to the current session user if the caller didn't pass one
 			# (covers any older/unmigrated call sites).
 			"triggered_by": triggered_by or frappe.session.user,
+			"media_url": media.get("url", ""),
+			"media_filename": media.get("filename", ""),
 		}
 	).insert(ignore_permissions=True)
 

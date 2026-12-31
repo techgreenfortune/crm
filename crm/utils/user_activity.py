@@ -21,6 +21,8 @@ AUTOMATION_PREFIX = "[AUTOMATION]"
 # Quote comments carry the automation prefix but record a person's action
 # (request, upload, revision, accept), so they count as user activity.
 USER_TRIGGERED_AUTOMATION_PREFIX = "[AUTOMATION] Quote"
+# Audit logs written by the Brevo email workers (task reminders, quote emails).
+EMAIL_LOG_PREFIX = "[Email Sent]"
 
 _LEADING_TAGS = re.compile(r"^\s*(?:<[^>]+>\s*)*")
 
@@ -31,6 +33,8 @@ def is_human(user: str | None) -> bool:
 
 def is_automated_comment(content: str | None) -> bool:
 	text = _LEADING_TAGS.sub("", content or "")
+	if text.startswith(EMAIL_LOG_PREFIX):
+		return True
 	return text.startswith(AUTOMATION_PREFIX) and not text.startswith(USER_TRIGGERED_AUTOMATION_PREFIX)
 
 
@@ -109,6 +113,7 @@ def backfill(lead: str | None = None) -> int:
 			COALESCE((SELECT MAX(c.creation) FROM `tabComment` c
 				WHERE c.reference_doctype = 'CRM Lead' AND c.reference_name = l.name
 				AND c.comment_type = 'Comment' AND c.owner NOT IN %(system_users)s
+				AND REGEXP_REPLACE(c.content, %(leading_tags)s, '') NOT LIKE '[Email Sent]%%'
 				AND (REGEXP_REPLACE(c.content, %(leading_tags)s, '') NOT LIKE '[AUTOMATION]%%'
 					OR REGEXP_REPLACE(c.content, %(leading_tags)s, '') LIKE '[AUTOMATION] Quote%%')),
 				'1900-01-01'),
