@@ -142,10 +142,52 @@ class FacebookSyncSource:
 
 		leads = self.fetch_leads()
 		for lead in leads:
-			self.sync_single_lead(lead)
+			self._sync_lead_in_own_transaction(lead)
 		self.update_last_synced_at()
+		# The scheduled job syncs every source in one process; left open, this watermark
+		# would be undone by the next source's per-lead rollback, re-fetching these leads.
+		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+
+	def _sync_lead_in_own_transaction(self, lead) -> None:
+		# One short transaction per lead. A run-long transaction keeps a stale
+		# snapshot of the shared CRM Lead naming-series row; once any other process
+		# creates a lead, the series FOR UPDATE fails (MariaDB snapshot isolation,
+		# error 1020), which can roll back leads inserted earlier in the run while
+		# last_synced_at still advances past them.
+		for attempt in range(2):
+			try:
+				self._insert_lead(lead)
+			except (frappe.UniqueValidationError, DuplicateLeadError):
+				frappe.db.rollback()
+				self.create_failure_log(lead, "Duplicate")
+			except frappe.QueryDeadlockError:
+				traceback = frappe.get_traceback(with_context=True)
+				frappe.db.rollback()
+				if attempt == 0:
+					continue
+				self.create_failure_log(lead, traceback=traceback)
+			except Exception:
+				traceback = frappe.get_traceback(with_context=True)
+				frappe.db.rollback()
+				self.create_failure_log(lead, traceback=traceback)
+			frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
+			return
 
 	def sync_single_lead(self, lead, raise_exception=False):
+		try:
+			return self._insert_lead(lead)
+		except (frappe.UniqueValidationError, DuplicateLeadError):
+			self.create_failure_log(lead, "Duplicate")
+			if raise_exception:
+				raise
+			return None
+		except Exception:
+			self.create_failure_log(lead, traceback=frappe.get_traceback(with_context=True))
+			if raise_exception:
+				raise
+			return None
+
+	def _insert_lead(self, lead):
 		question_to_field_map = self.get_form_questions_mapping()
 		lead_data = {item["name"]: item["values"][0] for item in lead["field_data"]}
 		crm_lead_data = {
@@ -159,24 +201,13 @@ class FacebookSyncSource:
 			if lead.get(meta_key):
 				crm_lead_data[crm_field] = lead[meta_key]
 
-		try:
-			self.validate_duplicate_lead(crm_lead_data, question_to_field_map)
-			doc = frappe.get_doc(
-				{
-					"doctype": "CRM Lead",
-					**crm_lead_data,
-				}
-			).insert(ignore_permissions=True)
-		except (frappe.UniqueValidationError, DuplicateLeadError):
-			self.create_failure_log(lead, "Duplicate")
-			if raise_exception:
-				raise
-			return None
-		except Exception:
-			self.create_failure_log(lead, traceback=frappe.get_traceback(with_context=True))
-			if raise_exception:
-				raise
-			return None
+		self.validate_duplicate_lead(crm_lead_data, question_to_field_map)
+		doc = frappe.get_doc(
+			{
+				"doctype": "CRM Lead",
+				**crm_lead_data,
+			}
+		).insert(ignore_permissions=True)
 
 		if lead.get("created_time"):
 			try:
@@ -228,6 +259,8 @@ class FacebookSyncSource:
 				title="Facebook lead ad attribution unavailable",
 				message=f"Form {self.form_id}: retrying without ad fields.\n{frappe.get_traceback(with_context=True)}",
 			)
+			# sync() rolls back per lead; persist the log before that can discard it.
+			frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 			params["fields"] = LEAD_BASE_FIELDS
 			return make_get_request(url, params=params).get("data", [])
 
