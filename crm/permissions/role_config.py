@@ -113,6 +113,11 @@ DOWNSTREAM_SCOPE_ROLES: frozenset[str] = frozenset(
 	r for r, cfg in OWNER_SCOPE_ROLES.items() if cfg["scope"] == "downstream"
 )
 
+# Qualification (lead export): a QUALIFIER_ROLES user hands a lead to an owner holding a
+# QUALIFICATION_SALES_ROLES role. Roles are read as of today, not as of the handoff.
+QUALIFIER_ROLES: frozenset[str] = frozenset({"Calling Team"})
+QUALIFICATION_SALES_ROLES: frozenset[str] = frozenset(OWNER_SCOPE_ROLES)
+
 # Roles that have no assign-to rights — they receive staged leads or cost
 # estimates but cannot initiate or change assignments.
 ASSIGN_BLOCKED_ROLES: frozenset[str] = frozenset({"B2F Team", "Estimation Team"})
