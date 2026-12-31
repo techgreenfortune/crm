@@ -16,6 +16,9 @@
         <div v-if="msg.variables" class="text-ink-gray-5 text-sm">
           {{ formatVariables(msg.variables) }}
         </div>
+        <div v-if="msg.media_filename" class="text-ink-gray-5 text-sm">
+          📎 {{ msg.media_filename }}
+        </div>
         <div class="mt-1 flex items-center justify-between gap-4">
           <span class="text-xs text-ink-gray-4"
             >{{ __('To:') }} {{ msg.to }}</span
