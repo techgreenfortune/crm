@@ -49,11 +49,14 @@ bench --site crm.localhost install-app crm
 bench --site crm.localhost set-config developer_mode 1
 bench --site crm.localhost set-config server_script_enabled 1
 bench --site crm.localhost set-config crm_sso_secret "crm-to-opsgate-sso-secret-2025"
+bench --site crm.localhost set-config file_signing_secret "$(openssl rand -hex 32)"
 bench --site crm.localhost set-config host_name 'http://localhost:8000'
 bench use crm.localhost
 ```
 
 > `crm_sso_secret` is required by `crm.api.settings.create_crm_user`, `disable_crm_user`, `get_crm_login_url`. Without it: `AuthenticationError: CRM SSO secret is not configured`. Value must match OpsGate backend `.env` `CRM_SSO_SECRET`.
+>
+> `file_signing_secret` signs the quote PDF links sent to OpsGate by Create Project. Without it: `File signing secret is not configured`. Generate a different random value per site; it is not shared with OpsGate.
 
 ### Daily Workflow
 
@@ -126,6 +129,7 @@ bench --site crm.localhost install-app crm
 bench --site crm.localhost set-config developer_mode 1
 bench --site crm.localhost set-config server_script_enabled 1
 bench --site crm.localhost set-config crm_sso_secret "crm-to-opsgate-sso-secret-2025"
+bench --site crm.localhost set-config file_signing_secret "$(openssl rand -hex 32)"
 bench --site crm.localhost set-config host_name 'http://localhost:8000'
 bench use crm.localhost
 ```
@@ -153,7 +157,7 @@ Containers started:
 
 > If local MariaDB (Homebrew) is running on port 3306, `docker-compose.yml` maps the container MariaDB to `3307:3306` to avoid the conflict. This only affects host-side access; containers communicate internally by name.
 
-> Every `docker compose down && up` reinitialises the frappe container from scratch. After each fresh start: copy all modified `.py` and `.json` files back, run `bench migrate`, and re-run `set-config` for `crm_sso_secret`, `opsgate_api_url`, and `host_name`.
+> Every `docker compose down && up` reinitialises the frappe container from scratch. After each fresh start: copy all modified `.py` and `.json` files back, run `bench migrate`, and re-run `set-config` for `crm_sso_secret`, `file_signing_secret`, `opsgate_api_url`, and `host_name`.
 
 ### Deploying Code Changes
 
