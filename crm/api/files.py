@@ -2,10 +2,9 @@
 
 Used by the project API handoff to give OpsGate a short-lived, unauthenticated
 URL pointing at a private quote PDF. The signature is computed over
-``(file_doc_name, expires_at)`` using ``crm_sso_secret`` from site_config.json
-— the same secret CRM already shares with OpsGate for the SSO flow. OpsGate
-does not verify the signature; it just GETs the URL. Verification happens here
-when the URL is fetched.
+``(file_doc_name, expires_at)`` using ``file_signing_secret`` from
+site_config.json, which only CRM holds. OpsGate does not verify the signature;
+it just GETs the URL. Verification happens here when the URL is fetched.
 
 The token references a File doc by name, never a raw path, so path-traversal
 attacks against private storage are not possible — `get_file_path` only
@@ -28,10 +27,10 @@ _DEFAULT_TTL_SECONDS = 24 * 60 * 60  # 24h — enough for OpsGate to download an
 
 
 def _signing_secret() -> str:
-	secret = frappe.conf.get("crm_sso_secret")
+	secret = frappe.conf.get("file_signing_secret")
 	if not secret:
 		frappe.throw(
-			_("CRM SSO secret is not configured. Add crm_sso_secret to site_config.json"),
+			_("File signing secret is not configured. Add file_signing_secret to site_config.json"),
 			frappe.AuthenticationError,
 		)
 	return secret
@@ -69,7 +68,7 @@ def build_signed_file_url(file_url: str, ttl_seconds: int = _DEFAULT_TTL_SECONDS
 
 
 # Security review: guest access is intentional. Auth is HMAC-SHA256 over
-# (file_doc_name, expires_at) using crm_sso_secret. No Frappe session is
+# (file_doc_name, expires_at) using file_signing_secret. No Frappe session is
 # issued. Reviewed: 2026-05-27.
 # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
 @frappe.whitelist(allow_guest=True, methods=["GET"])
