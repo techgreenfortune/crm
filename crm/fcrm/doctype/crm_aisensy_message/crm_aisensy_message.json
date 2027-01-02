@@ -12,7 +12,9 @@
   "variables",
   "status",
   "message_id",
-  "triggered_by"
+  "triggered_by",
+  "media_url",
+  "media_filename"
  ],
  "fields": [
   {
@@ -61,6 +63,18 @@
    "fieldtype": "Data",
    "label": "Triggered By",
    "description": "Email of the user who sent this manually from the WhatsApp tab, or a label (e.g. 'Automated - Stage Change', 'Automated - Scheduler (Day 3+)') when sent by a Server Script."
+  },
+  {
+   "fieldname": "media_url",
+   "fieldtype": "Data",
+   "label": "Media URL",
+   "read_only": 1
+  },
+  {
+   "fieldname": "media_filename",
+   "fieldtype": "Data",
+   "label": "Media Filename",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
